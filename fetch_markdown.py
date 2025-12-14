@@ -12,7 +12,6 @@ import gzip
 import sys
 import textwrap
 import urllib.error
-import urllib.parse
 import urllib.request
 import zlib
 from typing import Optional, Tuple
@@ -21,7 +20,7 @@ import markdownify
 import readabilipy.simple_json
 
 
-DEFAULT_USER_AGENT = "ModelContextProtocol/1.0 (StandaloneFetch; +https://github.com/modelcontextprotocol/servers)"
+DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
 
 
 def extract_content_from_html(html: str) -> str:

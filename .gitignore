@@ -27,5 +27,20 @@ htmlcov/
 # uv cache (repo-local)
 .uv-cache/
 
+# uv tools dir (optional)
+.uv-tools/
+
+# npm cache (optional)
+.npm-cache/
+
+# Nix caches (optional)
+.xdg-cache/
+
+# Nix build output symlinks
+result*
+
 # OS files
 .DS_Store
+
+# Direnv
+/.direnv
