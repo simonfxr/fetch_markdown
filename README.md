@@ -13,32 +13,32 @@ Run directly from the repo with `uvx`:
 uvx --from . fetch-markdown https://example.com
 ```
 
-If you run into cache permission issues in this environment, you can point the
-caches inside the repo:
-
-```bash
-UV_CACHE_DIR=.uv-cache UV_TOOL_DIR=.uv-tools NPM_CONFIG_CACHE=$PWD/.npm-cache \
-  uvx --from . fetch-markdown https://example.com
-```
-
 ## Nix
-
-Build:
-
-```bash
-XDG_CACHE_HOME=$PWD/.xdg-cache nix build .#fetch-markdown
-```
 
 Run:
 
 ```bash
-XDG_CACHE_HOME=$PWD/.xdg-cache nix run . -- https://example.com
+url=https://example.com
+nix run . -- "$url"
+```
+
+Run without cloning (once published on GitHub):
+
+```bash
+url=https://example.com
+nix run github:simonfxr/fetch_markdown -- "$url"
+```
+
+Build:
+
+```bash
+nix build .#fetch-markdown
 ```
 
 Dev shell:
 
 ```bash
-XDG_CACHE_HOME=$PWD/.xdg-cache nix develop
+nix develop
 ```
 
 ## Credits
