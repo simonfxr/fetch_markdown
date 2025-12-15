@@ -135,15 +135,15 @@ def _truncate(content: str, *, start_index: int, max_length: int) -> str:
 
 def _parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        prog="fetch_markdown.py",
+        prog="fetch-markdown",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description="Fetch a URL and output Markdown.",
         epilog=textwrap.dedent(
             """
             Examples:
-              fetch_markdown.py https://example.com/
-              fetch_markdown.py --raw https://example.com/
-              fetch_markdown.py --max-length 5000 --start-index 5000 https://example.com/
+              fetch-markdown https://example.com/
+              fetch-markdown --raw https://example.com/
+              fetch-markdown --max-length 5000 --start-index 5000 https://example.com/
             """
         ).strip(),
     )
