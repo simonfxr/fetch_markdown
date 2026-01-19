@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import socket
 import sys
 import textwrap
+import time
 import urllib.error
 import urllib.request
 import zlib
@@ -20,7 +22,8 @@ import markdownify
 import readabilipy.simple_json
 
 
-DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
+DEFAULT_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36"
+DEFAULT_ACCEPT_ENCODING = "gzip, deflate"
 
 
 def extract_content_from_html(html: str) -> str:
@@ -30,7 +33,11 @@ def extract_content_from_html(html: str) -> str:
         html, use_readability=True
     )
     if not ret.get("content"):
-        return "<error>Page failed to be simplified from HTML</error>"
+        fallback = markdownify.markdownify(html, heading_style=markdownify.ATX)
+        return (
+            "<error>Page failed to be simplified from HTML; falling back to full-page conversion.</error>\n\n"
+            + fallback
+        )
     return markdownify.markdownify(ret["content"], heading_style=markdownify.ATX)
 
 
@@ -52,6 +59,8 @@ def fetch_url(
     user_agent: str,
     proxy_url: Optional[str],
     timeout: float,
+    retries: int,
+    retry_backoff: float,
     force_raw: bool,
 ) -> Tuple[str, str]:
     """Fetch the URL and return (content, prefix).
@@ -59,6 +68,19 @@ def fetch_url(
     If the response looks like HTML and force_raw is False, it is simplified and
     converted to Markdown.
     """
+
+    def is_timeout_reason(reason: object) -> bool:
+        if isinstance(reason, (TimeoutError, socket.timeout)):
+            return True
+        # Common cases: "timed out" string or OSError(ETIMEDOUT).
+        if isinstance(reason, OSError) and getattr(reason, "errno", None) == 110:
+            return True
+        if isinstance(reason, str) and "timed out" in reason.lower():
+            return True
+        return False
+
+    def should_retry_http(status: int) -> bool:
+        return status in {408, 425, 429, 500, 502, 503, 504}
 
     handlers = []
     if proxy_url:
@@ -71,22 +93,56 @@ def fetch_url(
         url,
         headers={
             "User-Agent": user_agent,
+            "Accept-Encoding": DEFAULT_ACCEPT_ENCODING,
         },
         method="GET",
     )
 
-    try:
-        with opener.open(req, timeout=timeout) as resp:
-            status = getattr(resp, "status", None) or 200
-            if status >= 400:
-                raise RuntimeError(f"Failed to fetch {url} - status code {status}")
-            content_type = resp.headers.get("content-type", "")
-            content_encoding = resp.headers.get("content-encoding", "")
-            body = resp.read()
-    except urllib.error.HTTPError as e:
-        raise RuntimeError(f"Failed to fetch {url} - status code {e.code}") from e
-    except urllib.error.URLError as e:
-        raise RuntimeError(f"Failed to fetch {url}: {e.reason!r}") from e
+    last_exc: BaseException | None = None
+    body: bytes
+    content_type: str
+    content_encoding: str
+
+    for attempt in range(retries + 1):
+        if attempt > 0 and retry_backoff > 0:
+            time.sleep(retry_backoff * (2 ** (attempt - 1)))
+
+        try:
+            with opener.open(req, timeout=timeout) as resp:
+                status = getattr(resp, "status", None) or 200
+                if status >= 400:
+                    if should_retry_http(status) and attempt < retries:
+                        last_exc = RuntimeError(
+                            f"Failed to fetch {url} - status code {status}"
+                        )
+                        continue
+                    raise RuntimeError(f"Failed to fetch {url} - status code {status}")
+                content_type = resp.headers.get("content-type", "")
+                content_encoding = resp.headers.get("content-encoding", "")
+                body = resp.read()
+                break
+        except urllib.error.HTTPError as e:
+            if should_retry_http(e.code) and attempt < retries:
+                last_exc = e
+                continue
+            raise RuntimeError(f"Failed to fetch {url} - status code {e.code}") from e
+        except urllib.error.URLError as e:
+            if is_timeout_reason(getattr(e, "reason", None)) and attempt < retries:
+                last_exc = e
+                continue
+            hint = ""
+            if is_timeout_reason(getattr(e, "reason", None)):
+                hint = " (hint: try --timeout <seconds> or --retries <n>)"
+            raise RuntimeError(f"Failed to fetch {url}: {e.reason!r}{hint}") from e
+        except TimeoutError as e:
+            if attempt < retries:
+                last_exc = e
+                continue
+            raise RuntimeError(
+                f"Failed to fetch {url}: {e!r} (hint: try --timeout <seconds> or --retries <n>)"
+            ) from e
+    else:
+        raise RuntimeError(f"Failed to fetch {url}: {last_exc!r}") from last_exc
 
     enc = content_encoding.lower().strip()
     if enc == "gzip":
@@ -141,14 +197,14 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
         epilog=textwrap.dedent(
             """
             Examples:
-              fetch-markdown https://example.com/
-              fetch-markdown --raw https://example.com/
-              fetch-markdown --max-length 5000 --start-index 5000 https://example.com/
+              fetch-markdown --url https://example.com/
+              fetch-markdown --raw --url https://example.com/
+              fetch-markdown --max-length 5000 --start-index 5000 --url https://example.com/
             """
         ).strip(),
     )
 
-    parser.add_argument("url", help="URL to fetch")
+    parser.add_argument("--url", required=True, help="URL to fetch")
     parser.add_argument(
         "--max-length",
         type=int,
@@ -171,6 +227,18 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
         type=float,
         default=30.0,
         help="Request timeout in seconds (default: 30)",
+    )
+    parser.add_argument(
+        "--retries",
+        type=int,
+        default=2,
+        help="Number of retries for transient errors/timeouts (default: 2)",
+    )
+    parser.add_argument(
+        "--retry-backoff",
+        type=float,
+        default=0.5,
+        help="Base backoff seconds between retries (default: 0.5)",
     )
     parser.add_argument(
         "--user-agent",
@@ -198,6 +266,10 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
         parser.error("--max-length must be > 0")
     if args.start_index < 0:
         parser.error("--start-index must be >= 0")
+    if args.retries < 0:
+        parser.error("--retries must be >= 0")
+    if args.retry_backoff < 0:
+        parser.error("--retry-backoff must be >= 0")
     return args
 
 
@@ -213,6 +285,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             user_agent=args.user_agent,
             proxy_url=args.proxy,
             timeout=args.timeout,
+            retries=args.retries,
+            retry_backoff=args.retry_backoff,
             force_raw=args.raw,
         )
     except Exception as e:

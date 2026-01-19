@@ -10,7 +10,7 @@ with Readability and converted to Markdown.
 Run directly from the repo with `uvx`:
 
 ```bash
-uvx --from . fetch-markdown https://example.com
+uvx --from . fetch-markdown --url https://example.com
 ```
 
 ## Nix
@@ -19,14 +19,14 @@ Run:
 
 ```bash
 url=https://example.com
-nix run . -- "$url"
+nix run . -- --url "$url"
 ```
 
 Run without cloning (once published on GitHub):
 
 ```bash
 url=https://example.com
-nix run github:simonfxr/fetch_markdown -- "$url"
+nix run github:simonfxr/fetch_markdown -- --url "$url"
 ```
 
 Build:
